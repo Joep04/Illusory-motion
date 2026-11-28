@@ -221,3 +221,19 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# data and outputs
+data/
+models/
+result/
+xyz_images/
+test/
+*.jpg
+*.npz
+*.model
+*.state
+*.pt
+*.pth
+log.txt
+loss_prediction.txt
+network.dot
