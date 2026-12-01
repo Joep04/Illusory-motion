@@ -1,6 +1,5 @@
 # PredNet (PyTorch port)
 
-Made with claude for the chat see: https://claude.ai/share/2cc94fae-6525-41fd-9283-6de3e6788bd5 \
 PyTorch port of the PredNet code from Watanabe et al. (2018), "Illusory Motion
 Reproduced by Deep Neural Networks Trained for Prediction",
 Front. Psychol. 9:345, https://doi.org/10.3389/fpsyg.2018.00345.
