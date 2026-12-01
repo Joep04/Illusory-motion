@@ -34,10 +34,38 @@ Output: the predicted next frame for each input frame.
 
 ## Installation
 
-```bash
-git clone https://github.com/<user>/<repo>.git
-cd <repo>
+You don't need to clone the whole repo. To **use** the trained model you only
+need these files, all in one folder:
 
+| File | What it is | Needed? |
+|---|---|---|
+| `120000.pt` | trained weights (from the Releases page) | yes |
+| `net.py` | model definition; the `.pt` only holds numbers, this file tells PyTorch how to build the network they belong to | yes |
+| `generate_image.py` | script that loads the weights and produces predictions | yes |
+| `requirements.txt` | Python dependencies | yes |
+| `main.py` | training script | only to train yourself |
+| `convert_chainer.py` | converts the original Chainer weights to PyTorch | only if you start from the original model |
+| `log.csv`, `log.txt` | training logs | no |
+
+Click a file on GitHub, then the **Download raw file** button (or
+`curl -O https://raw.githubusercontent.com/<user>/<repo>/main/<file>`).
+The weights are on the [Releases page](https://github.com/<user>/<repo>/releases),
+not in the file list.
+
+Resulting layout:
+
+```
+my_prednet/
+├── net.py
+├── generate_image.py
+├── requirements.txt
+└── 120000.pt
+```
+
+Then set up Python:
+
+```bash
+cd my_prednet
 python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 
@@ -49,33 +77,25 @@ Tested with: Python `<x.y>`, PyTorch `<x.y>`, `<CUDA / ROCm / CPU>`.
 
 ## Download the trained model
 
-Weights are **not** stored in the git history (files > 100 MB are rejected by
-GitHub). Download them from the latest
-[Release](https://github.com/<user>/<repo>/releases):
-
-```bash
-mkdir -p models
-# download prednet_final.pt into ./models/
-```
-
-| File | Description |
-|---|---|
-| `prednet_final.pt` | Trained weights (state dict) |
-| `config.json` | Hyperparameters used for training (layer sizes, image size, ...) |
+The weights (`120000.pt`) are **not** in the file list (GitHub rejects files
+> 100 MB). Download them from the latest
+[Release](https://github.com/<user>/<repo>/releases) and put the file in the
+same folder as `net.py` and `generate_image.py`. The `.pt` file only contains
+the learned numbers, so `net.py` is always needed to use it.
 
 ## Quick start: predict frames
 
 ```python
-import json, torch
-from prednet import PredNet            # <- adjust to your module name
+import torch
+from net import PredNet            # <- adjust to the class name in net.py
 
-cfg = json.load(open("models/config.json"))
-model = PredNet(**cfg)
-model.load_state_dict(torch.load("models/prednet_final.pt", map_location="cpu"))
+# Use the same settings (channels, image size, ...) as in training
+model = PredNet(<same arguments as in main.py>)
+model.load_state_dict(torch.load("120000.pt", map_location="cpu"))
 model.eval()
 
 # x: (batch, time, channels, height, width), values in [0, 1]
-x = torch.rand(1, 10, 3, cfg["height"], cfg["width"])
+x = torch.rand(1, 10, 3, <H>, <W>)
 with torch.no_grad():
     pred = model(x)                    # same shape as x: predicted next frames
 ```
@@ -83,7 +103,7 @@ with torch.no_grad():
 Or via the command line:
 
 ```bash
-python generate.py --weights models/prednet_final.pt \
+python generate_image.py --weights 120000.pt \
                    --input path/to/image_or_frames/ \
                    --output results/
 ```
@@ -94,33 +114,28 @@ each time step.
 ## Using your own footage
 
 1. Put your videos in `data/raw/`.
-2. Extract and resize frames:
+2. Extract and resize frames to the training size, e.g. with ffmpeg:
    ```bash
-   python tools/extract_frames.py --input data/raw --output data/frames --size <W> <H> --fps <N>
+   ffmpeg -i data/raw/video.mp4 -vf "fps=<N>,scale=<W>:<H>" data/frames/%05d.png
    ```
-3. Make a file list (one sequence per line):
-   ```bash
-   python tools/make_filelist.py --frames data/frames --output data/train.txt
-   ```
+3. Point `generate_image.py` (or `main.py` for training) at that folder.
 
 Keep the frame size identical to training, otherwise the weights will not fit.
 
 ## Training from scratch
 
 ```bash
-python train.py --data data/train.txt --epochs <N> --batch-size <B> \
-                --lr <LR> --out models/
+python main.py --data data/train.txt --epochs <N> --batch-size <B> \
+                --lr <LR>
 ```
 
 Reference run for the released weights: `<GPU>`, `<hours>` h, `<epochs>` epochs,
 batch size `<B>`, final loss `<value>`.
 
-Resume from a checkpoint with `--resume models/checkpoint.pt`.
-
 ## Testing illusory motion
 
 ```bash
-python generate.py --weights models/prednet_final.pt \
+python generate_image.py --weights 120000.pt \
                    --input examples/<illusion>.png \
                    --repeat 20 \
                    --output results/illusion/
@@ -133,17 +148,17 @@ Compare the result with `results/illusion_control/` (a non-illusory control).
 ## Repository layout
 
 ```
-prednet.py        model definition
-train.py          training loop
-generate.py       inference / prediction
-tools/            frame extraction, file lists
-models/           weights (download, not in git)
-examples/         sample inputs
+net.py              model definition
+main.py             training loop
+generate_image.py   inference / prediction
+convert_chainer.py  Chainer -> PyTorch weight conversion
+requirements.txt    dependencies
+log.csv, log.txt    training logs
 ```
 
 ## Troubleshooting
 
-- **Size mismatch when loading weights**: `config.json` or image size differs from training.
+- **Size mismatch when loading weights**: model settings or image size differ from training.
 - **CUDA / ROCm out of memory**: lower `--batch-size` or the sequence length.
 - **Blurry predictions**: expected at early training; PredNet outputs are smooth by nature.
 
