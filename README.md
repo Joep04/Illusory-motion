@@ -6,17 +6,121 @@ The training procedure follows the original Chainer code (batch size 1, truncate
 
 ## Contents
 
+- [Quick reference (after a reboot)](#quick-reference-after-a-reboot)
+- [Where files end up and what gets overwritten](#where-files-end-up-and-what-gets-overwritten)
 - [How it works](#how-it-works)
 - [Repository layout](#repository-layout)
 - [Installation](#installation)
 - [Preparing data from a video](#preparing-data-from-a-video)
 - [Training](#training)
+- [Pretrained weights](#pretrained-weights)
 - [Testing and illusory motion](#testing-and-illusory-motion)
 - [Using the model from Python](#using-the-model-from-python)
 - [Performance notes](#performance-notes)
 - [Troubleshooting](#troubleshooting)
 - [Credits](#credits)
 - [License](#license)
+
+## Quick reference (after a reboot)
+
+Run everything in a terminal. Frames and list files only have to be made once per dataset. Read [what gets overwritten](#what-gets-overwritten) before you train or test a second time.
+
+### 0. Every time: activate the environment
+
+```bash
+source ~/prednet-env/bin/activate
+cd ~/Illusory-motion
+python -c "import torch; [print(i, torch.cuda.get_device_name(i)) for i in range(torch.cuda.device_count())]"
+```
+
+Device 0 must be your discrete GPU. If it is the integrated GPU, run `export HIP_VISIBLE_DEVICES=<index of your GPU>` first.
+
+### 1. Train again on the SAME data
+
+The frames (`data/frames/`) and `data/train_list.txt` already exist. Do not make them again.
+
+```bash
+# Keep the previous results first. Use a NEW name every time (run2, run3, ...).
+mv models models_run1
+mv log.txt log_run1.txt
+
+python main.py --images data/train_list.txt --root . --device cuda --save 20000 > train_out_run2.txt 2>&1
+```
+
+Follow the progress in a second terminal with `tail -f log.txt`. To start from existing weights instead of from scratch, add `--initmodel pretrained/980000.pt` (see [Pretrained weights](#pretrained-weights)).
+
+**Continue an interrupted run.** The frame counter restarts at 0 and the list starts again at its first frame (see the warnings below):
+
+```bash
+mv models models_run1 && cp log.txt log_run1.txt
+python main.py --images data/train_list.txt --root . --device cuda \
+    --resume models_run1/<n>.pt --period <frames still to do> --save 20000 > train_out_run2.txt 2>&1
+```
+
+`<n>` is the highest checkpoint number in `models_run1/`.
+
+### 2. Train on NEW data
+
+```bash
+# a) New video: use a NEW file name and a NEW frames folder
+cp /path/to/new_video.mp4 data/raw/new_video.mp4
+mkdir -p data/frames_new
+ffmpeg -hide_banner -i data/raw/new_video.mp4 -an -fps_mode passthrough data/frames_new/%06d.png
+find data/frames_new -name '*.png' | LC_ALL=C sort > data/train_list_new.txt
+
+# b) Keep the previous results (new name every time)
+mv models models_run1
+mv log.txt log_run1.txt
+
+# c) Train
+python main.py --images data/train_list_new.txt --root . --device cuda --save 20000 > train_out_new.txt 2>&1
+```
+
+If the new video is not 160x120, add `-vf "scale=160:120"` to the ffmpeg command, or train with a matching `--size`. Weights only fit when `--size` and `--channels` are the same as in training.
+
+### 3. Test
+
+```bash
+# Test list: here the first 2000 frames of the training list (any list file works).
+# For a real evaluation, use frames the network was not trained on.
+head -n 2000 data/train_list.txt > data/test_list.txt
+
+# Keep earlier test results (new name every time). Skip this line the first time.
+mv result result_run1
+
+python main.py --test --images data/test_list.txt --root . --initmodel pretrained/980000.pt --input_len 20 --ext 2
+```
+
+Use `--initmodel models/<n>.pt` to test a model you trained yourself. For a static illusion image, see [Testing and illusory motion](#testing-and-illusory-motion).
+
+## Where files end up and what gets overwritten
+
+### Where is what
+
+| Step | What is created | Where |
+| --- | --- | --- |
+| Copy the video | the video | `data/raw/` |
+| `ffmpeg` | PNG frames | `data/frames/` (or the folder you chose) |
+| `find ... sort` | list of frame paths | `data/train_list.txt` (or the name you chose) |
+| Training | checkpoints | `models/<frame count>.pt` every `--save` frames, plus `models/initial.pt` |
+| Training | loss log (`frame count, loss`) | `log.txt` |
+| Training | console output | `train_out*.txt` (if you redirect it) |
+| Training with `--xyz 1` | input / prediction / target images | `xyz_images/` |
+| Test | input and predicted frames | `result/` |
+| Test | MSE per frame | `loss_prediction.txt` (in the repository folder) |
+| Downloaded weights | `980000.pt` | `pretrained/` |
+
+### What gets overwritten
+
+These commands replace existing files **without asking**:
+
+- **Every training run** (new, resumed, or with `--initmodel`) rewrites `models/initial.pt` and `log.txt`, and replaces any `models/<n>.pt` with the same number. Move the old ones first (`mv models models_runN`, `mv log.txt log_runN.txt`) and use a new name every time. If `models_runN` already exists, `mv` puts `models` *inside* it.
+- **`--resume`** restarts the frame counter at 0 and starts the list again at its first frame. New checkpoints (`0.pt`, `20000.pt`, ...) overwrite the same-numbered ones of the old run unless you moved them.
+- **Every test run**, even with `--test`, overwrites `result/`, `loss_prediction.txt` **and `models/initial.pt`**. Move `result/` first.
+- **`> train_out.txt`** replaces the file. Use a new name per run.
+- **`ffmpeg` into a folder that already has frames:** ffmpeg asks before replacing a file, but `-y` or answering `y` replaces frames with the same number. If the new video is shorter, the old frames beyond its length stay in the folder and `find` adds them to the list. Use a new folder per video and do not use `-y`.
+- **`cp video.mp4 data/raw/`** replaces a video with the same name.
+- **`rm -rf models xyz_images result`** (smoke test) deletes real results. Use it only before the first real run.
 
 ## How it works
 
@@ -88,7 +192,7 @@ find data/frames -name '*.png' | LC_ALL=C sort > data/train_list.txt
 
 - Frame size: the model works on `--size width,height` (default `160,120`). Frames are **center-cropped** to that size (shifted by `--offset x,y`). Frames that are *smaller* than `--size` raise an error. If your video has a different size, scale it while extracting: `-vf "scale=160:120"`.
 - Do not use an `fps=` filter unless you want to change the frame rate on purpose; consecutive frames should be consecutive video frames.
-- Disk space: PNG frames take much more space than the video. Keep `data/`, `models/`, `result/` and `xyz_images/` in `.gitignore`.
+- Disk space: PNG frames take much more space than the video. Keep `data/`, `models/`, `result/`, `xyz_images/` and `pretrained/` in `.gitignore`.
 
 ## Training
 
@@ -143,7 +247,9 @@ mkdir -p data/frames_test
 ffmpeg -hide_banner -loglevel error -i data/raw/video.mp4 -an -frames:v 2000 -fps_mode passthrough data/frames_test/%06d.png
 find data/frames_test -name '*.png' | LC_ALL=C sort > data/test_list.txt
 time python main.py --images data/test_list.txt --root . --device cuda --period 1999 --save 1000 --xyz 1
-rm -rf models xyz_images result      # clean up before the real run
+# Clean up before the FIRST real run. WARNING: this deletes models/, xyz_images/
+# and result/. Never run it after a real training or test run.
+rm -rf models xyz_images result
 ```
 
 The first line should say `Running on cuda`. `loss:` values should be finite numbers. Time per frame = total time / 1999. The full training time is roughly that times `--period`.
@@ -162,10 +268,19 @@ python main.py --images data/train_list.txt --root . --device cuda \
 
 `--initmodel path/to/original.npz` (or `.model`) converts and loads the authors' Chainer weights through `convert_chainer.py`.
 
+## Pretrained weights
+
+A trained checkpoint, `980000.pt`, is shared on the group OneDrive: **[OneDrive link: add here]**. Trained on: **[describe the footage: add here]**. It is not in the repository.
+
+- Download it into `pretrained/` (`mkdir -p pretrained`). Do not put it in `models/`, because training overwrites that folder.
+- Test with it: `--initmodel pretrained/980000.pt` (see below).
+- Continue training from it: add `--initmodel pretrained/980000.pt` to the training command. Only the weights are loaded and the optimizer starts fresh. `--resume` needs a full checkpoint written by this `main.py`.
+- Use the same `--size` and `--channels` as it was trained with (the defaults are `160,120` and `3,48,96,192`).
+
 ## Testing and illusory motion
 
 ```bash
-python main.py --test --images data/test_list.txt --initmodel models/500000.pt --input_len 20 --ext 2
+python main.py --test --images data/test_list.txt --initmodel pretrained/980000.pt --input_len 20 --ext 2
 ```
 
 For every frame *i* in the list the script writes:
@@ -181,7 +296,7 @@ Every `--input_len` frames it also runs an **extended prediction**: it feeds the
 ```bash
 yes data/illusion/my_illusion.png | head -n 100 > data/illusion_list.txt
 python main.py --test --images data/illusion_list.txt --root . \
-    --initmodel models/500000.pt --input_len 20 --ext 2
+    --initmodel pretrained/980000.pt --input_len 20 --ext 2
 ```
 
 Images must be at least `--size` large; they are center-cropped to it.
@@ -193,7 +308,7 @@ import torch
 import net
 
 model = net.PredNet(160, 120, [3, 48, 96, 192]).eval()   # width, height, channels
-ckpt = torch.load("models/500000.pt", map_location="cpu")
+ckpt = torch.load("pretrained/980000.pt", map_location="cpu")
 model.load_state_dict(ckpt["model"])
 
 model.reset_state()                   # start of a new sequence
