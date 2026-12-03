@@ -270,7 +270,7 @@ python main.py --images data/train_list.txt --root . --device cuda \
 
 ## Pretrained weights
 
-A trained checkpoint, `980000.pt`, is shared on the group OneDrive: **[OneDrive link: add here]**. Trained on: **[describe the footage: add here]**. It is not in the repository.
+A trained checkpoint, `980000.pt`, is shared on the group OneDrive. Trained on: Training_data.mp4 also shared in the OneDrive. It is not in the repository.
 
 - Download it into `pretrained/` (`mkdir -p pretrained`). Do not put it in `models/`, because training overwrites that folder.
 - Test with it: `--initmodel pretrained/980000.pt` (see below).
