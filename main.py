@@ -14,6 +14,7 @@ Examples:
     python main.py --test --images data/test_list.txt --initmodel models/500000.pt --input_len 20 --ext 2
 """
 import argparse
+import contextlib
 import os
 import random
 
@@ -49,6 +50,8 @@ def parse_args():
     p.add_argument('--xyz', type=int, default=0, help='1: save input/prediction/target images')
     p.add_argument('--seed', type=int, default=None)
     p.add_argument('--test', action='store_true')
+    p.add_argument('--amp', action='store_true',
+                   help='bf16 autocast for the forward pass (training only, experimental)')
     args = p.parse_args()
     if not args.images and not args.sequences:
         p.error('Please specify --images or --sequences')
@@ -96,6 +99,8 @@ def save_checkpoint(path, model, optimizer, count):
 
 def train(args, model, optimizer, sequencelist, device):
     logf = open('log.txt', 'w')
+    amp_ctx = ((lambda: torch.autocast(device_type=device.type, dtype=torch.bfloat16))
+               if args.amp else contextlib.nullcontext)
     count = 0
     seq = 0
     while count < args.period:
@@ -109,7 +114,9 @@ def train(args, model, optimizer, sequencelist, device):
 
         for i in range(1, len(imagelist)):
             y = read_image(imagelist[i], args.size, args.offset).to(device)
-            pred = model(x)
+            with amp_ctx():
+                pred = model(x)
+            pred = pred.float()
             step_loss = F.mse_loss(pred, y)
             loss = loss + step_loss
             print('frameNo:%d' % i)
