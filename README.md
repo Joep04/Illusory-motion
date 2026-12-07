@@ -341,7 +341,7 @@ For every frame *i* in the list (except the last) the script writes:
 
 **Extended prediction.** Every `--input_len` frames (frame 20, 40, ... with `--input_len 20`) the script also feeds the network its own predictions `--ext` times and writes `result/test_<i>y_<j>.jpg` (j = 1 ... ext): the predicted frames further ahead. After that the state is reset, so the list needs at least `--input_len + 2` entries for this to happen at all.
 
-### 3. Look at the results
+### 3. Look at the results - THIS WAS ADDED BY CLAUDE ITS LIKE OPTICAL FLOW AND CAN ALSO BE USED BUT TO CLAIM OWNERSHIP WE SHOULD CREATE OUR OWN VERSION
 
 ```bash
 python view_results.py
